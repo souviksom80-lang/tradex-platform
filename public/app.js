@@ -57,6 +57,18 @@ document.getElementById("csvform").addEventListener("submit",async e=>{
     }).filter(r=>Number.isFinite(r.stamp)&&[r.open,r.high,r.low,r.close,r.volume].every(Number.isFinite)&&r.open>0&&r.high>0&&r.low>0&&r.close>0&&r.volume>=0&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high));
     rows.sort((a,b)=>a.stamp-b.stamp);
     if(rows.length<35)throw new Error("Only "+rows.length+" valid candles found. Need at least 35 rows with valid OHLCV values and dates.");
+    if(interval!=="daily"){
+      const gaps=[];
+      for(let i=1;i<rows.length;i++){
+        const a=new Date(rows[i-1].stamp),b=new Date(rows[i].stamp);
+        const sameDay=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(a)===new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(b);
+        if(sameDay){const gap=(rows[i].stamp-rows[i-1].stamp)/60000;if(gap>0)gaps.push(gap);}
+      }
+      gaps.sort((a,b)=>a-b);
+      const medianGap=gaps.length?gaps[Math.floor(gaps.length/2)]:NaN;
+      const expected=interval==="5m"?5:15;
+      if(!Number.isFinite(medianGap)||Math.abs(medianGap-expected)>1)throw new Error("The selected "+expected+"-minute mode does not match the CSV candle spacing (median "+(Number.isFinite(medianGap)?medianGap.toFixed(1):"unknown")+" minutes). Choose the matching timeframe or use a correctly formatted CSV.");
+    }
     const closes=rows.map(r=>r.close),latest=rows[rows.length-1],n=rows.length;
     const e9=emaSeries(closes,9),e12=emaSeries(closes,12),e21=emaSeries(closes,21),e26=emaSeries(closes,26);
     const macd=e12.map((v,i)=>v-e26[i]),macdSignal=emaSeries(macd,9);
