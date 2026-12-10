@@ -8,35 +8,71 @@ document.getElementById("logout").addEventListener("click",async()=>{await api("
 document.getElementById("save").addEventListener("click",async()=>{try{const amount=Number(document.getElementById("amount").value);const cycle=document.getElementById("cycle").value;await api("/api/admin/pricing",{method:"PUT",body:JSON.stringify({amountPaise:Math.round(amount*100),cycle})});msg("adminmsg","Subscription price updated on server.");load()}catch(e){msg("adminmsg",e.message+" (Sign in with an admin account.)")}});
 load();
 
-// Free historical CSV analyzer. Files are processed locally in the visitor's browser.
+// Historical and intraday CSV analyzer. All processing stays in the visitor's browser.
 function parseCsvLine(line){
   const cells=[];let value="",quoted=false;
   for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}else if(ch===','&&!quoted){cells.push(value.trim());value="";}else value+=ch;}
   cells.push(value.trim());return cells;
 }
-function ema(values,period){const k=2/(period+1);let result=values[0];for(let i=1;i<values.length;i++)result=values[i]*k+result*(1-k);return result;}
-function calculateRsi(values,period=14){let gains=0,losses=0;for(let i=1;i<=period;i++){const d=values[i]-values[i-1];if(d>0)gains+=d;else losses-=d;}let avgGain=gains/period,avgLoss=losses/period;for(let i=period+1;i<values.length;i++){const d=values[i]-values[i-1];avgGain=(avgGain*(period-1)+Math.max(d,0))/period;avgLoss=(avgLoss*(period-1)+Math.max(-d,0))/period;}if(avgLoss===0)return 100;return 100-(100/(1+avgGain/avgLoss));}
+function emaSeries(values,period){
+  const k=2/(period+1),out=[];let current=values[0];out.push(current);
+  for(let i=1;i<values.length;i++){current=values[i]*k+current*(1-k);out.push(current);}
+  return out;
+}
+function rsiLast(values,period=14){
+  let gain=0,loss=0;
+  for(let i=1;i<=period;i++){const d=values[i]-values[i-1];gain+=Math.max(d,0);loss+=Math.max(-d,0);}
+  let ag=gain/period,al=loss/period;
+  for(let i=period+1;i<values.length;i++){const d=values[i]-values[i-1];ag=(ag*(period-1)+Math.max(d,0))/period;al=(al*(period-1)+Math.max(-d,0))/period;}
+  return al===0?100:100-100/(1+ag/al);
+}
+function parseCandleDate(date,time){
+  const raw=(date||"").trim(),t=(time||"").trim();
+  let d;
+  if(t){d=new Date(raw+"T"+(t.length===5?t+":00":t));}
+  else d=new Date(raw);
+  if(!Number.isFinite(d.getTime()))return NaN;
+  return d.getTime();
+}
 document.getElementById("csvform").addEventListener("submit",async e=>{
-  e.preventDefault();const file=document.getElementById("csvfile").files[0];const box=document.getElementById("csvresults");box.hidden=true;
+  e.preventDefault();const file=document.getElementById("csvfile").files[0],box=document.getElementById("csvresults");box.hidden=true;
   if(!file){msg("csvmsg","Choose a CSV file first.");return;}
   if(file.size>5*1024*1024){msg("csvmsg","Please choose a CSV smaller than 5 MB.");return;}
   try{
-    const raw=await file.text();const lines=raw.replace(/^\uFEFF/,"").split(/\r?\n/).filter(x=>x.trim());
-    if(lines.length<36)throw new Error("At least 35 data rows plus a header are required.");
+    const interval=document.getElementById("csvinterval").value;
+    const raw=await file.text(),lines=raw.replace(/^\uFEFF/,"").split(/\r?\n/).filter(x=>x.trim());
+    if(lines.length<36)throw new Error("At least 35 candle rows plus a header are required.");
     const headers=parseCsvLine(lines[0]).map(x=>x.toLowerCase().replace(/[ _-]/g,""));
     const find=(...names)=>headers.findIndex(x=>names.includes(x));
-    const dateIdx=find("date","timestamp","tradedate"),closeIdx=find("close","closingprice","closeprice");
-    const openIdx=find("open","openprice"),highIdx=find("high","highprice"),lowIdx=find("low","lowprice"),volIdx=find("volume","vol","tradedquantity");
-    if(dateIdx<0||closeIdx<0)throw new Error("CSV needs Date and Close columns. Example headers: Date,Open,High,Low,Close,Volume.");
-    const rows=lines.slice(1).map((line,i)=>{const c=parseCsvLine(line);const close=Number(String(c[closeIdx]||"").replace(/,/g,""));return {date:c[dateIdx]||String(i),close};}).filter(r=>Number.isFinite(r.close)&&r.close>0);
-    if(rows.length<35)throw new Error("Could not find 35 valid closing prices. Check your Close column.");
-    rows.sort((a,b)=>{const da=Date.parse(a.date),db=Date.parse(b.date);return Number.isFinite(da)&&Number.isFinite(db)?da-db:0;});
-    const closes=rows.map(r=>r.close),latest=closes[closes.length-1],rsi=calculateRsi(closes),sma20=closes.slice(-20).reduce((a,b)=>a+b,0)/20;
-    const ema12=ema(closes.slice(-35),12),ema26=ema(closes.slice(-35),26),macd=ema12-ema26;
-    const prior12=ema(closes.slice(-36,-1),12),prior26=ema(closes.slice(-36,-1),26),priorMacd=prior12-prior26;
-    const side=latest>sma20&&rsi>=50&&rsi<70&&macd>priorMacd?"BUY":latest<sma20&&rsi>30&&rsi<=50&&macd<priorMacd?"SELL":"HOLD";
-    const fmt=n=>Number(n).toLocaleString("en-IN",{maximumFractionDigits:2});
-    box.innerHTML='<div class="csv-metrics"><article><small>INDICATIVE RESULT</small><b>'+side+'</b></article><article><small>LATEST CLOSE</small><b>₹'+fmt(latest)+'</b></article><article><small>RSI (14)</small><b>'+fmt(rsi)+'</b></article><article><small>SMA (20)</small><b>₹'+fmt(sma20)+'</b></article></div><p class="muted">Rows analyzed: '+rows.length+' · Last date in file: '+safe(rows[rows.length-1].date)+'</p><p class="muted">Rule-based educational output only. MACD momentum is approximated from the supplied closing-price series. No live feed, transaction costs, slippage, backtest validation, or investment recommendation is included.</p>';
-    box.hidden=false;msg("csvmsg","Analysis complete. Your file was processed locally and was not uploaded.");
+    const dateIdx=find("date","timestamp","datetime","tradedate"),timeIdx=find("time","tradetime");
+    const openIdx=find("open","openprice"),highIdx=find("high","highprice"),lowIdx=find("low","lowprice");
+    const closeIdx=find("close","closingprice","closeprice"),volIdx=find("volume","vol","tradedquantity");
+    if(dateIdx<0||closeIdx<0)throw new Error("CSV needs Date (or Timestamp) and Close columns.");
+    if(interval!=="daily"&&(timeIdx<0&&headers[dateIdx]!=="timestamp"&&headers[dateIdx]!=="datetime"))throw new Error("Intraday mode needs separate Date and Time columns, or one Timestamp column.");
+    if(openIdx<0||highIdx<0||lowIdx<0||volIdx<0)throw new Error("For this analysis, include Open, High, Low and Volume columns as well as Date/Time/Close.");
+    const rows=lines.slice(1).map(line=>{
+      const c=parseCsvLine(line),num=i=>Number(String(c[i]??"").replace(/,/g,""));
+      const date=c[dateIdx]||"",time=timeIdx>=0?c[timeIdx]:"";
+      return {date,time,stamp:parseCandleDate(date,time),open:num(openIdx),high:num(highIdx),low:num(lowIdx),close:num(closeIdx),volume:num(volIdx)};
+    }).filter(r=>Number.isFinite(r.stamp)&&[r.open,r.high,r.low,r.close,r.volume].every(Number.isFinite)&&r.open>0&&r.high>0&&r.low>0&&r.close>0&&r.volume>=0&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high));
+    rows.sort((a,b)=>a.stamp-b.stamp);
+    if(rows.length<35)throw new Error("Only "+rows.length+" valid candles found. Need at least 35 rows with valid OHLCV values and dates.");
+    const closes=rows.map(r=>r.close),latest=rows[rows.length-1],n=rows.length;
+    const e9=emaSeries(closes,9),e12=emaSeries(closes,12),e21=emaSeries(closes,21),e26=emaSeries(closes,26);
+    const macd=e12.map((v,i)=>v-e26[i]),macdSignal=emaSeries(macd,9);
+    const rsi=rsiLast(closes,14),smaVol=rows.slice(-21,-1).reduce((s,r)=>s+r.volume,0)/20;
+    const volumeConfirmed=latest.volume>smaVol;
+    const vwapRows=rows.slice(-Math.min(n,Math.max(35,n)));
+    const vwapNumerator=vwapRows.reduce((s,r)=>s+((r.high+r.low+r.close)/3)*r.volume,0);
+    const vwapDenominator=vwapRows.reduce((s,r)=>s+r.volume,0);
+    const vwap=vwapDenominator>0?vwapNumerator/vwapDenominator:NaN;
+    const bullish=latest.close>vwap&&e9[n-1]>e21[n-1]&&rsi>=50&&rsi<70&&macd[n-1]>macdSignal[n-1]&&volumeConfirmed;
+    const bearish=latest.close<vwap&&e9[n-1]<e21[n-1]&&rsi>30&&rsi<=50&&macd[n-1]<macdSignal[n-1]&&volumeConfirmed;
+    const side=bullish?"BUY":bearish?"SELL":"HOLD";
+    const fmt=x=>Number(x).toLocaleString("en-IN",{maximumFractionDigits:2});
+    const stamp=new Date(latest.stamp).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"});
+    const timeframe=interval==="daily"?"Daily":interval==="15m"?"15-minute":"5-minute";
+    box.innerHTML='<div class="csv-metrics"><article><small>INDICATIVE SIGNAL</small><b>'+side+'</b></article><article><small>LAST CLOSE</small><b>₹'+fmt(latest.close)+'</b></article><article><small>RSI (14)</small><b>'+fmt(rsi)+'</b></article><article><small>VWAP</small><b>₹'+(Number.isFinite(vwap)?fmt(vwap):"N/A")+'</b></article><article><small>EMA 9</small><b>₹'+fmt(e9[n-1])+'</b></article><article><small>EMA 21</small><b>₹'+fmt(e21[n-1])+'</b></article><article><small>MACD</small><b>'+fmt(macd[n-1])+'</b></article><article><small>VOLUME CHECK</small><b>'+(volumeConfirmed?"Above avg":"Not confirmed")+'</b></article></div><p class="muted">Timeframe: '+timeframe+' · Valid candles: '+n+' · Latest candle (IST): '+safe(stamp)+'</p><p class="muted">Signal rules require trend, VWAP, RSI, MACD and volume alignment. HOLD means the full checklist did not align. VWAP is calculated over the uploaded file, not necessarily the current trading session.</p><p class="muted"><b>Educational indicator output only.</b> Historical CSV analysis is not a live feed, validated strategy, or investment recommendation. No accuracy or profit is guaranteed. Check source timestamps, session boundaries, costs and slippage before relying on any result.</p>';
+    box.hidden=false;msg("csvmsg","Analysis complete. "+timeframe+" candles were processed locally; the file was not uploaded.");
   }catch(err){msg("csvmsg",err.message);}
 });
