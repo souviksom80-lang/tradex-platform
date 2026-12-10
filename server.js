@@ -46,7 +46,7 @@ app.post("/api/auth/register", async (req, res) => {
   try {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
-    if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email) || password.length < 10)
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 10)
       return res.status(400).json({ error: "Enter a valid email and password of at least 10 characters" });
     const password_hash = await bcrypt.hash(password, 12);
     const { data, error } = await supabase.from("users").insert({ email, password_hash, role: "user" }).select("id,email,role").single();
@@ -118,7 +118,7 @@ app.post("/api/setup/first-admin", async (req, res) => {
     if (countError) return fail(res, countError);
     if (count > 0) return res.status(410).json({ error: "Admin already exists" });
     const email = String(req.body.email || "").trim().toLowerCase(), password = String(req.body.password || "");
-    if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email) || password.length < 14) return res.status(400).json({ error: "Valid email and password of at least 14 characters required" });
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 14) return res.status(400).json({ error: "Valid email and password of at least 14 characters required" });
     const password_hash = await bcrypt.hash(password, 12);
     const { error } = await supabase.from("users").insert({ email, password_hash, role: "admin" });
     if (error?.code === "23505") return res.status(409).json({ error: "Email already registered" });
