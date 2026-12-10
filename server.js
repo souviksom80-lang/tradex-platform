@@ -94,7 +94,7 @@ app.put("/api/admin/pricing", auth, admin, async (req, res) => {
 });
 app.get("/api/signals", async (_req, res) => {
   try {
-    const { data, error } = await supabase.from("signals").select("id,symbol,side,interval,entry,stop,target,status,created_at,source").order("created_at", { ascending: false }).limit(100);
+    const { data, error } = await supabase.from("signals").select("id,symbol,side,interval,entry,stop,target,status,created_at,source").eq("status", "approved").order("created_at", { ascending: false }).limit(100);
     if (error) return fail(res, error);
     res.json({ signals: data || [], notice: "Only validated signals should be published. No live signal provider is connected." });
   } catch (e) { return fail(res, e); }
@@ -102,7 +102,7 @@ app.get("/api/signals", async (_req, res) => {
 app.post("/api/admin/signals", auth, admin, async (req, res) => {
   try {
     const { symbol, side, interval, entry, stop, target, status = "review" } = req.body;
-    if (!/^[A-Z0-9.&_-]{1,20}$/.test(String(symbol || "")) || !["BUY", "SELL", "WAIT"].includes(side) || !["1m", "5m", "15m", "1d"].includes(interval)) return res.status(400).json({ error: "Invalid signal fields" });
+    if (!/^[A-Z0-9.&_-]{1,20}$/.test(String(symbol || "")) || !["BUY", "SELL", "WAIT"].includes(side) || !["1m", "5m", "15m", "1d"].includes(interval) || !["review", "approved"].includes(status)) return res.status(400).json({ error: "Invalid signal fields" });
     const { data, error } = await supabase.from("signals").insert({ symbol, side, interval, entry: Number.isFinite(entry) ? entry : null, stop: Number.isFinite(stop) ? stop : null, target: Number.isFinite(target) ? target : null, status, source: "admin-reviewed" }).select("id").single();
     if (error) return fail(res, error);
     res.status(201).json({ id: data.id });
