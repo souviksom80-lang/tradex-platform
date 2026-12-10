@@ -62,7 +62,8 @@ document.getElementById("csvform").addEventListener("submit",async e=>{
     const macd=e12.map((v,i)=>v-e26[i]),macdSignal=emaSeries(macd,9);
     const rsi=rsiLast(closes,14),smaVol=rows.slice(-21,-1).reduce((s,r)=>s+r.volume,0)/20;
     const volumeConfirmed=latest.volume>smaVol;
-    const vwapRows=rows.slice(-Math.min(n,Math.max(35,n)));
+    const sessionKey=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(latest.stamp));
+    const vwapRows=interval==="daily"?rows:rows.filter(r=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(r.stamp))===sessionKey);
     const vwapNumerator=vwapRows.reduce((s,r)=>s+((r.high+r.low+r.close)/3)*r.volume,0);
     const vwapDenominator=vwapRows.reduce((s,r)=>s+r.volume,0);
     const vwap=vwapDenominator>0?vwapNumerator/vwapDenominator:NaN;
